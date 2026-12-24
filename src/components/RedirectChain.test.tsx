@@ -42,42 +42,42 @@ const singleHop: Hop[] = [
 describe('RedirectChain', () => {
   it('shows redirect count when collapsed', () => {
     renderWithProvider(
-      <RedirectChain hops={hops} expanded={false} onToggleExpanded={() => {}} />
+      <RedirectChain hops={hops} resolved expanded={false} onToggleExpanded={() => {}} />
     )
     expect(screen.getByText('1 redirect')).toBeInTheDocument()
   })
 
   it('shows "No redirects" when collapsed and none found', () => {
     renderWithProvider(
-      <RedirectChain hops={singleHop} expanded={false} onToggleExpanded={() => {}} />
+      <RedirectChain hops={singleHop} resolved expanded={false} onToggleExpanded={() => {}} />
     )
     expect(screen.getByText('No redirects')).toBeInTheDocument()
   })
 
   it('shows hop count in header when expanded', () => {
     renderWithProvider(
-      <RedirectChain hops={hops} expanded={true} onToggleExpanded={() => {}} />
+      <RedirectChain hops={hops} resolved expanded={true} onToggleExpanded={() => {}} />
     )
     expect(screen.getByText(/2 hops/)).toBeInTheDocument()
   })
 
   it('shows advanced mode toggle when expanded', () => {
     renderWithProvider(
-      <RedirectChain hops={hops} expanded={true} onToggleExpanded={() => {}} />
+      <RedirectChain hops={hops} resolved expanded={true} onToggleExpanded={() => {}} />
     )
     expect(screen.getByText(/Advanced/)).toBeInTheDocument()
   })
 
   it('hides advanced toggle when collapsed', () => {
     renderWithProvider(
-      <RedirectChain hops={hops} expanded={false} onToggleExpanded={() => {}} />
+      <RedirectChain hops={hops} resolved expanded={false} onToggleExpanded={() => {}} />
     )
     expect(screen.queryByText(/Advanced/)).not.toBeInTheDocument()
   })
 
   it('shows hop nodes when expanded', () => {
     renderWithProvider(
-      <RedirectChain hops={hops} expanded={true} onToggleExpanded={() => {}} />
+      <RedirectChain hops={hops} resolved expanded={true} onToggleExpanded={() => {}} />
     )
     expect(screen.getByTitle('https://bit.ly/short')).toBeInTheDocument()
     expect(screen.getByTitle('https://example.com/final')).toBeInTheDocument()
@@ -87,7 +87,7 @@ describe('RedirectChain', () => {
     const user = userEvent.setup()
     const onToggle = vi.fn()
     renderWithProvider(
-      <RedirectChain hops={hops} expanded={false} onToggleExpanded={onToggle} />
+      <RedirectChain hops={hops} resolved expanded={false} onToggleExpanded={onToggle} />
     )
     const toggleButton = screen.getByText('1 redirect').closest('button')
     if (toggleButton) {
@@ -109,14 +109,14 @@ describe('RedirectChain', () => {
       },
     ]
     renderWithProvider(
-      <RedirectChain hops={syntheticHops} expanded={false} onToggleExpanded={() => {}} />
+      <RedirectChain hops={syntheticHops} resolved expanded={false} onToggleExpanded={() => {}} />
     )
     expect(screen.getByText('Proxy Resolved')).toBeInTheDocument()
   })
 
   it('renders empty state for no hops', () => {
     const { container } = renderWithProvider(
-      <RedirectChain hops={[]} expanded={false} onToggleExpanded={() => {}} />
+      <RedirectChain hops={[]} resolved expanded={false} onToggleExpanded={() => {}} />
     )
     // Should render nothing for empty hops
     expect(container.textContent).toBe('')

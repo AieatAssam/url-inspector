@@ -8,7 +8,7 @@ Inspect URL redirect chains, measure hop latency, strip tracking parameters, and
 
 ## Features
 
-- **Redirect Chain Trace** — follows each hop in a redirect chain, including URL wrappers (Google Safe Browsing, Facebook Link, Reddit Outbound)
+- **Redirect Chain Trace** — follows each hop in a redirect chain, including URL wrappers (Google Link, Facebook Link, Reddit Outbound)
 - **Per-Hop Latency** — measures timing for each redirect with color-coded visual bars
 - **Tracking Parameter Stripper** — cleans URLs of `utm_*`, `fbclid`, `gclid`, `tag`, and 40+ trackers (UTM, Social, Ad, Analytics, Affiliate, Matomo)
 - **Categorized Tracker Breakdown** — see exactly which tracking params were stripped, grouped by category
@@ -62,7 +62,8 @@ npm run deploy
 4. Each hop's timing is measured with `performance.now()`
 5. If CORS blocks direct inspection, we fall back to a public CORS proxy ([codetabs](https://api.codetabs.com))
 6. The proxy response is parsed for `og:url` or canonical URL to determine the real destination
-7. Tracking parameters are detected, counted by category, and a clean URL is offered
+7. If the lookup fails, times out or gives no destination, the result says so and only shows what the address itself reveals
+8. Tracking parameters are detected, counted by category, and a clean URL is offered
 
 ## Supported Tracking Parameters
 

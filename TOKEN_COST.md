@@ -20,6 +20,7 @@ Tracking token usage across this project.
 | 7 | 2026-05-04 | **OG Preview build** — fetch OG metadata via CORS proxy, HTML head parser, preview card, 15 tests, 3 commits | *sub-agent* | — | — | — | — | $0.04 |
 | 8 | 2026-05-04 | **Polish pass** — code cleanup, agent-browser testing (8 URLs), UI animations, edge case hardening, 3 commits | *sub-agent* | +23k | — | 3% | — | $0.04 |
 | 9 | 2026-05-05 | **Proxy fix + coverage + optimizations** — switched corsproxy.io → api.codetabs.com, inline HTML parsing for proxy final URL (eliminated double-fetch, 25x speedup), added 15+ tracking params (tag, linkCode, linkId, gad_source, gad_campaign, gad, mtm_*, pk_*, epik, CMP, cmp), improved badges with counts, proper singular/plural, proxy-resolved URL display, timeout reduction 15s→10s, 157 tests/90%+ coverage, updated README/screenshot, TEST_URLS.md | ~56k | ~50k | 14k | 58% | +$0.03 | $0.09 |
+| 10 | 2026-12-24 | **Honest failed lookups** — failed, timed-out or partial lookups no longer read as Direct/Clean; retry; resolver tried after proxy failure (usage not recorded: `session_status` unavailable) | — | — | — | — | — | $0.09 |
 
 > Rows 2-6: delta from previous `session_status` snapshot. Cache hit rates are snapshot-level, not deltas.
 

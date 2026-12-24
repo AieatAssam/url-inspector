@@ -5,17 +5,19 @@ import { ResultDisplay } from './ResultDisplay'
 import type { InspectionResult } from '@/lib/urlInspector'
 
 const mockResult: InspectionResult = {
-  originalUrl: 'https://bit.ly/test',
+  originalUrl: 'https://example.com/test',
   cleanUrl: null,
   hops: [
-    { url: 'https://bit.ly/test', statusCode: 200, statusText: 'OK', timingMs: 100, location: null, isFinal: true },
+    { url: 'https://example.com/test', statusCode: 200, statusText: 'OK', timingMs: 100, location: null, isFinal: true },
   ],
   totalRedirects: 0,
   totalTiming: 100,
-  finalUrl: 'https://bit.ly/test',
+  finalUrl: 'https://example.com/test',
+  lookupIssue: null,
   proxyUsed: false,
   wrapperDetected: false,
   resolverUsed: false,
+  resolverFailed: false,
   resolverRemaining: null,
 }
 
@@ -25,12 +27,12 @@ function renderWithProvider(ui: React.ReactElement) {
 
 describe('ResultDisplay', () => {
   it('renders the summary card', () => {
-    renderWithProvider(<ResultDisplay result={mockResult} />)
+    renderWithProvider(<ResultDisplay result={mockResult} onRetry={() => {}} />)
     expect(screen.getByText('Final Destination')).toBeInTheDocument()
   })
 
   it('renders the redirect chain', () => {
-    renderWithProvider(<ResultDisplay result={mockResult} />)
+    renderWithProvider(<ResultDisplay result={mockResult} onRetry={() => {}} />)
     expect(screen.getByText('No redirects')).toBeInTheDocument()
   })
 
@@ -45,12 +47,14 @@ describe('ResultDisplay', () => {
       totalRedirects: 1,
       totalTiming: 250,
       finalUrl: 'https://example.com',
+      lookupIssue: null,
       proxyUsed: false,
   wrapperDetected: false,
   resolverUsed: false,
+  resolverFailed: false,
   resolverRemaining: null,
     }
-    renderWithProvider(<ResultDisplay result={resultWithRedirects} />)
+    renderWithProvider(<ResultDisplay result={resultWithRedirects} onRetry={() => {}} />)
     expect(screen.getByText('Final Destination')).toBeInTheDocument()
   })
 })

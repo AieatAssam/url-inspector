@@ -20,7 +20,10 @@ interface HopNodeProps {
   showAdvanced: boolean
 }
 
-function getStatusBadge(statusCode: number, synthetic?: boolean) {
+function getStatusBadge({ statusCode, synthetic, error }: Hop) {
+  if (error) {
+    return { variant: 'outline' as const, icon: AlertTriangle }
+  }
   if (synthetic) {
     return { variant: 'outline' as const, icon: ScanSearch }
   }
@@ -40,12 +43,13 @@ function getStatusBadge(statusCode: number, synthetic?: boolean) {
 }
 
 function badgeLabel(hop: Hop): string {
+  if (hop.error) return 'Not checked'
   if (hop.synthetic) return hop.statusText || 'Wrap'
   return String(hop.statusCode)
 }
 
 export function HopNode({ hop, index, maxTiming, showAdvanced }: HopNodeProps) {
-  const statusInfo = getStatusBadge(hop.statusCode, hop.synthetic)
+  const statusInfo = getStatusBadge(hop)
   const StatusIcon = statusInfo.icon
   const timingPercent = maxTiming > 0 ? (hop.timingMs / maxTiming) * 100 : 0
 
@@ -102,7 +106,7 @@ export function HopNode({ hop, index, maxTiming, showAdvanced }: HopNodeProps) {
             </div>
 
             {/* Timing bar */}
-            {hop.timingMs > 0 && (
+            {hop.timingMs > 0 && !hop.error && (
               <div className="flex items-center gap-2">
                 <div className="flex-1 h-1.5 rounded-full bg-muted overflow-hidden">
                   <div
@@ -149,9 +153,9 @@ export function HopNode({ hop, index, maxTiming, showAdvanced }: HopNodeProps) {
         </div>
 
         {/* Advanced: response headers */}
-        {showAdvanced && (headers.length > 0 || hop.statusMeaning) && (
+        {showAdvanced && (headers.length > 0 || (hop.statusMeaning && !hop.error)) && (
           <div className="border-t bg-muted/30 px-3 py-2 space-y-1.5">
-            {hop.statusMeaning && (
+            {hop.statusMeaning && !hop.error && (
               <div className="flex items-start gap-2 text-xs text-muted-foreground">
                 <Info className="h-3 w-3 mt-0.5 flex-shrink-0" />
                 <span>{hop.statusMeaning}</span>
