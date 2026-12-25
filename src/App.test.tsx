@@ -65,6 +65,7 @@ describe('App', () => {
       totalRedirects: 0,
       totalTiming: 100,
       finalUrl: 'https://example.com',
+      lookupIssue: null,
       proxyUsed: false,
     })
 

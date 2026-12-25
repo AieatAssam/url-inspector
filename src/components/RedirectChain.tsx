@@ -7,11 +7,13 @@ import { useState } from 'react'
 
 interface RedirectChainProps {
   hops: Hop[]
+  /** Whether the end of the chain was confirmed */
+  resolved: boolean
   expanded: boolean
   onToggleExpanded: () => void
 }
 
-export function RedirectChain({ hops, expanded, onToggleExpanded }: RedirectChainProps) {
+export function RedirectChain({ hops, resolved, expanded, onToggleExpanded }: RedirectChainProps) {
   const [advancedMode, setAdvancedMode] = useState(false)
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null)
 
@@ -33,22 +35,24 @@ export function RedirectChain({ hops, expanded, onToggleExpanded }: RedirectChai
       <div className="flex items-center justify-between">
         <button
           onClick={onToggleExpanded}
-          className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+          className="flex items-center gap-1.5 text-left text-sm font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
         >
           {expanded ? (
             <>
               <ChevronDown className="h-4 w-4" />
-              <span>Redirect chain ({hops.length} {hops.length === 1 ? 'hop' : 'hops'})</span>
+              <span>Redirect chain ({hops.length} {hops.length === 1 ? 'hop' : 'hops'}{resolved ? '' : ', incomplete'})</span>
             </>
           ) : (
             <>
               <ChevronRight className="h-4 w-4" />
               <span>
                 {hops.length > 1
-                  ? `${hops.length - 1} redirect${hops.length !== 2 ? 's' : ''}`
-                  : hops[0]?.synthetic
-                    ? 'Proxy Resolved'
-                    : 'No redirects'
+                  ? `${hops.length - 1} redirect${hops.length !== 2 ? 's' : ''}${resolved ? '' : ' so far'}`
+                  : !resolved
+                    ? 'Redirects not checked'
+                    : hops[0]?.synthetic
+                      ? 'Proxy Resolved'
+                      : 'No redirects'
                 }
               </span>
             </>

@@ -76,8 +76,8 @@ interface WrapperPattern {
 }
 
 const URL_WRAPPERS: WrapperPattern[] = [
-  { hostname: 'www.google.com', pathPattern: /^\/url\b/, param: 'q', label: 'Google Safe Browsing' },
-  { hostname: 'google.com',    pathPattern: /^\/url\b/, param: 'q', label: 'Google Safe Browsing' },
+  { hostname: 'www.google.com', pathPattern: /^\/url\b/, param: 'q', label: 'Google Link' },
+  { hostname: 'google.com',    pathPattern: /^\/url\b/, param: 'q', label: 'Google Link' },
   { hostname: 'l.facebook.com', pathPattern: /^\/l\.php\b/, param: 'u', label: 'Facebook Link' },
   { hostname: 'out.reddit.com', pathPattern: /./, param: 'url', label: 'Reddit Outbound' },
   { hostname: 'www.linkedin.com', pathPattern: /^\/feed\/update\//, param: 'url', label: 'LinkedIn Feed' },
@@ -135,7 +135,8 @@ async function resolveViaUnshorten(shortUrl: string): Promise<{ url: string; rem
     const jsonMatch = text.match(/\{[^{}]*\}/)
     if (!jsonMatch) return null
     const data = JSON.parse(jsonMatch[0])
-    if (data.success && data.resolved_url) {
+    // An echoed or still-short URL means the link wasn't resolved
+    if (data.success && httpUrl(data.resolved_url) && !isShortUrl(data.resolved_url)) {
       resolverCallCount++
       resolverRemainingCount = data.remaining_calls ?? 0
       return { url: data.resolved_url, remaining: resolverRemainingCount }
@@ -150,28 +151,97 @@ async function resolveViaUnshorten(shortUrl: string): Promise<{ url: string; rem
 const FAKE_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36'
 
 async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs = 10000): Promise<Response> {
+  // Left running after the headers arrive so that it also covers reading the body
   const controller = new AbortController()
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
+  setTimeout(() => controller.abort(), timeoutMs)
+  return fetch(url, {
+    ...options,
+    signal: controller.signal,
+    headers: Object.assign({ 'User-Agent': FAKE_UA }, options.headers as Record<string, string> ?? {}),
+  })
+}
+
+function isTimeout(err: unknown): boolean {
+  return (err as Error | undefined)?.name === 'AbortError'
+}
+
+function httpUrl(value: string | null | undefined): string | null {
+  return value && /^https?:\/\//i.test(value) && URL.canParse(value) ? value : null
+}
+
+function sameUrl(a: string, b: string): boolean {
+  const normalize = (u: string) => u.replace(/\/$/, '')
+  return normalize(a) === normalize(b)
+}
+
+/** Work out where the proxy ended up, from its x-final-url header or the page's own og:url / canonical URL. */
+async function findFinalUrl(response: Response, currentUrl: string): Promise<{ url: string; meaning: string } | { issue: string }> {
+  const headerUrl = httpUrl(response.headers.get('x-final-url'))
+  if (headerUrl) {
+    return { url: headerUrl, meaning: 'Redirect resolved via CORS proxy \u2014 final URL from proxy header' }
+  }
+
+  let chunk = ''
   try {
-    const response = await fetch(url, {
-      ...options,
-      signal: controller.signal,
-      headers: Object.assign({ 'User-Agent': FAKE_UA }, options.headers as Record<string, string> ?? {}),
-    })
-    return response
-  } finally {
-    clearTimeout(timeoutId)
+    const reader = response.clone().body?.getReader()
+    if (reader) {
+      let bytesRead = 0
+      while (bytesRead < 150_000) {
+        const { done, value } = await reader.read()
+        if (done) break
+        chunk += new TextDecoder().decode(value, { stream: true })
+        bytesRead += value.length
+      }
+      reader.cancel()
+    }
+  } catch (err) {
+    return { issue: isTimeout(err) ? 'The lookup timed out.' : "The lookup service's reply was cut short." }
+  }
+
+  // Try full og:url first, then canonical URL
+  const ogUrlMatch = chunk.match(/<meta[^>]+property\s*=\s*["']og:url["'][^>]+content\s*=\s*["']([^"']+)["']/i)
+  const canonMatch = chunk.match(/<link[^>]+rel\s*=\s*["']canonical["'][^>]+href\s*=\s*["']([^"']+)["']/i)
+  const extractedUrl = httpUrl(ogUrlMatch?.[1]) || httpUrl(canonMatch?.[1])
+  if (!extractedUrl) {
+    return { issue: "The lookup service didn't say where this link ends up." }
+  }
+
+  // Only use og:url if it doesn't lose specificity from the original URL.
+  // LinkedIn og:url drops commentUrn params — we should keep the original.
+  const current = new URL(currentUrl)
+  const extracted = new URL(extractedUrl)
+  const losesParams = (from: string) => [...new URL(from).searchParams.keys()].some(k => !extracted.searchParams.has(k))
+  if (losesParams(currentUrl) && sameUrl(extracted.host + extracted.pathname, current.host + current.pathname)) {
+    return { url: currentUrl, meaning: '' }
+  }
+  // Dropped trackers are expected; dropping anything else hints at another page
+  if (losesParams(stripTrackingParams(currentUrl))) {
+    return { issue: `The page gives a different address (${extracted.hostname}), so this link may redirect.` }
+  }
+
+  return {
+    url: extractedUrl,
+    meaning: extractedUrl.startsWith('https://') && extracted.hostname !== current.hostname
+      ? 'Redirect resolved via CORS proxy \u2014 final page blocked scraping, domain detected from title'
+      : 'Redirect resolved via CORS proxy \u2014 server-side redirects were followed',
   }
 }
 
-async function followChain(url: string, useProxy: boolean, maxHops = 20): Promise<{ hops: Hop[]; proxyUsed: boolean }> {
+async function followChain(url: string, useProxy: boolean, maxHops = 20): Promise<{ hops: Hop[]; proxyUsed: boolean; issue: string | null }> {
   const hops: Hop[] = []
   let currentUrl = url
   let proxyUsed = useProxy
 
+  const unresolved = (issue: string) => {
+    const last = hops[hops.length - 1]
+    last.error = issue
+    last.statusMeaning = 'Not checked \u2014 ' + issue
+    return { hops, proxyUsed, issue }
+  }
+
   // First, check if the URL is a known wrapper and extract the destination
   const wrapper = unwrapUrl(currentUrl)
-  if (wrapper) {
+  if (wrapper && httpUrl(wrapper.destination)) {
     hops.push({
       url: currentUrl,
       statusCode: 200,
@@ -214,8 +284,9 @@ async function followChain(url: string, useProxy: boolean, maxHops = 20): Promis
       const isClientError = statusCode >= 400 && statusCode < 500
       const isServerError = statusCode >= 500
 
-      // If direct fetch returned an error, retry via CORS proxy
-      if ((isClientError || isServerError) && !proxyUsed) {
+      // If direct fetch returned an error, or a redirect the browser won't let
+      // us read (status 0), retry via CORS proxy
+      if ((isClientError || isServerError || statusCode === 0) && !proxyUsed) {
         proxyUsed = true
         continue
       }
@@ -233,68 +304,28 @@ async function followChain(url: string, useProxy: boolean, maxHops = 20): Promis
         statusMeaning: STATUS_MEANINGS[statusCode],
       })
 
-      // When using the proxy, the response follows redirects server-side.
-      // Extract the final destination URL from the response HTML body.
-      if (isFinal && proxyUsed && statusCode === 200) {
-        try {
-          const cloned = response.clone()
-          const reader = cloned.body?.getReader()
-          let chunk = ''
-          if (reader) {
-            let bytesRead = 0
-            while (bytesRead < 150_000) {
-              const { done, value } = await reader.read()
-              if (done) break
-              chunk += new TextDecoder().decode(value, { stream: true })
-              bytesRead += value.length
-            }
-            reader.cancel()
-          }
-
-          // Try full og:url first, then canonical URL
-          let extractedUrl: string | null = null
-          const ogUrlMatch = chunk.match(/<meta[^>]+property\s*=\s*["']og:url["'][^>]+content\s*=\s*["']([^"']+)["']/i)
-          const canonMatch = chunk.match(/<link[^>]+rel\s*=\s*["']canonical["'][^>]+href\s*=\s*["']([^"']+)["']/i)
-          extractedUrl = ogUrlMatch?.[1] || canonMatch?.[1] || null
-
-          if (extractedUrl) {
-            const normalize = (u: string) => u.replace(/\/$/, '')
-            // Only use og:url if it doesn't lose specificity from the original URL.
-            // LinkedIn og:url drops commentUrn params — we should keep the original.
-            const origParams = new URL(currentUrl).searchParams
-            const extractedParams = new URL(extractedUrl).searchParams
-            const losesParams = [...origParams.keys()].some(k => !extractedParams.has(k))
-            if (normalize(extractedUrl) !== normalize(currentUrl) && !losesParams) {
-              hops.push({
-                url: extractedUrl,
-                statusCode: 200,
-                statusText: 'Proxy Resolved',
-                timingMs: 0,
-                location: null,
-                isFinal: true,
-                synthetic: true,
-                statusMeaning: extractedUrl.startsWith('https://') && new URL(extractedUrl).hostname !== new URL(currentUrl).hostname
-                  ? 'Redirect resolved via CORS proxy \u2014 final page blocked scraping, domain detected from title'
-                  : 'Redirect resolved via CORS proxy \u2014 server-side redirects were followed',
-              })
-            }
-          } else if (isShortUrl(currentUrl)) {
-            // Even without extracting a URL, mark that a redirect was resolved.
-            // inspectUrl will try the Cloudflare Worker fallback if configured.
-            hops.push({
-              url: currentUrl,
-              statusCode: 200,
-              statusText: 'Redirected \u2192 awaiting resolver',
-              timingMs: 0,
-              location: null,
-              isFinal: true,
-              synthetic: true,
-              statusMeaning: 'Redirect detected via CORS proxy \u2014 final destination will be resolved by optional server-side resolver',
-            })
-          }
-        } catch {
-          // Body parsing failed, use the original hop as-is
+      if (isFinal && proxyUsed) {
+        if (statusCode >= 400) {
+          return unresolved(`The lookup service answered with an error (HTTP ${statusCode}).`)
         }
+        // The proxy follows redirects server-side and doesn't report them, so
+        // without an address from its reply we can't say where the link ends up.
+        const found = await findFinalUrl(response, currentUrl)
+        if ('issue' in found) return unresolved(found.issue)
+        if (!sameUrl(found.url, currentUrl)) {
+          hops.push({
+            url: found.url,
+            statusCode: 200,
+            statusText: 'Proxy Resolved',
+            timingMs: 0,
+            location: null,
+            isFinal: true,
+            synthetic: true,
+            statusMeaning: found.meaning,
+          })
+        }
+      } else if (isFinal && isRedirect) {
+        return unresolved("The link redirects, but didn't say where to.")
       }
 
       if (isFinal) break
@@ -305,15 +336,7 @@ async function followChain(url: string, useProxy: boolean, maxHops = 20): Promis
       } catch {
         // Invalid location header
         hops[hops.length - 1].isFinal = true
-        break
-      }
-
-      // If we get an opaque response from direct fetch, switch to proxy
-      if (statusCode === 0 && !proxyUsed) {
-        proxyUsed = true
-        hops.pop()
-        i--
-        continue
+        return unresolved("The link redirects, but didn't say where to.")
       }
 
     } catch (err) {
@@ -331,15 +354,16 @@ async function followChain(url: string, useProxy: boolean, maxHops = 20): Promis
         statusText: 'Error',
         timingMs: Math.round(endTime - startTime),
         location: null,
-        error: err instanceof TypeError ? 'CORS / Network error' : (err as Error).message,
         isFinal: true,
-        statusMeaning: 'Request failed \u2014 ' + (err instanceof TypeError ? 'CORS or network issue' : (err as Error).message),
       })
-      break
+      return unresolved(isTimeout(err) ? 'The lookup timed out.' : "The lookup service couldn't be reached.")
     }
   }
 
-  return { hops, proxyUsed }
+  const last = hops[hops.length - 1]
+  if (!last.isFinal) return unresolved(`Stopped after ${maxHops} redirects.`)
+  if (isShortUrl(last.url)) return unresolved("This short link didn't say where it goes.")
+  return { hops, proxyUsed, issue: null }
 }
 
 export interface InspectionResult {
@@ -349,9 +373,12 @@ export interface InspectionResult {
   totalRedirects: number
   totalTiming: number
   finalUrl: string
+  /** Why the destination couldn't be confirmed, or null if it was. While set, finalUrl is only the last known address. */
+  lookupIssue: string | null
   proxyUsed: boolean
   wrapperDetected: boolean
   resolverUsed: boolean
+  resolverFailed: boolean
   resolverRemaining: number | null
 }
 
@@ -365,32 +392,23 @@ export async function inspectUrl(url: string, resolverEnabled = false): Promise<
   const cleanUrl = stripTrackingParams(normalizedUrl)
   const cleanUrlStr = cleanUrl !== normalizedUrl ? cleanUrl : null
 
-  let { hops, proxyUsed } = await followChain(normalizedUrl, false)
-
-  // If direct failed or returned empty, retry with proxy for the whole chain
-  let finalHops = hops
-  if (hops.length === 0 || (hops.length === 1 && hops[0].error)) {
-    const result = await followChain(normalizedUrl, true)
-    finalHops = result.hops
-    proxyUsed = result.proxyUsed
-  }
-
-  // Detect the true final URL — already handled by followChain which parses
-  // the proxy response HTML inline (extracts og:url or canonical URL).
-  // Also check for x-final-url header (some proxies set this).
+  const { hops: finalHops, proxyUsed, issue } = await followChain(normalizedUrl, false)
   const lastHop = finalHops[finalHops.length - 1]
-  let finalUrl = lastHop?.url || normalizedUrl
+  let lookupIssue = issue
+  let finalUrl = lastHop.url
 
   let resolverUsed = false
+  let resolverFailed = false
   let resolverRemaining: number | null = null
 
-  // Optional: resolve via unshorten.me when inline HTML parsing fails
-  if (resolverEnabled && proxyUsed && lastHop && lastHop.synthetic && finalUrl === normalizedUrl) {
-    const resolved = await resolveViaUnshorten(normalizedUrl)
+  // Optional: ask unshorten.me about a short link the proxy couldn't resolve
+  if (resolverEnabled && lookupIssue && isShortUrl(finalUrl)) {
+    const resolved = await resolveViaUnshorten(finalUrl)
     if (resolved) {
       resolverUsed = true
       resolverRemaining = resolved.remaining
-      finalHops[finalHops.length - 1] = {
+      lastHop.isFinal = false
+      finalHops.push({
         url: resolved.url,
         statusCode: 200,
         statusText: 'Proxy Resolved',
@@ -399,29 +417,11 @@ export async function inspectUrl(url: string, resolverEnabled = false): Promise<
         isFinal: true,
         synthetic: true,
         statusMeaning: 'Redirect resolved via unshorten.me \u2014 final URL from external resolver',
-      }
+      })
       finalUrl = resolved.url
-    }
-  }
-
-  // Also try x-final-url (some proxies set this)
-  if (proxyUsed && lastHop && lastHop.statusCode === 200) {
-    const proxyFinalUrl = lastHop.headers?.['x-final-url'] ?? null
-    if (proxyFinalUrl) {
-      const normalizeUrl = (u: string) => u.replace(/\/$/, '')
-      if (normalizeUrl(proxyFinalUrl) !== normalizeUrl(finalUrl)) {
-        finalHops.push({
-          url: proxyFinalUrl,
-          statusCode: 200,
-          statusText: 'Proxy Resolved',
-          timingMs: 0,
-          location: null,
-          isFinal: true,
-          synthetic: true,
-          statusMeaning: 'Redirect resolved via CORS proxy \u2014 final URL from proxy header',
-        })
-        finalUrl = proxyFinalUrl
-      }
+      lookupIssue = null
+    } else {
+      resolverFailed = true
     }
   }
 
@@ -435,9 +435,11 @@ export async function inspectUrl(url: string, resolverEnabled = false): Promise<
     totalRedirects,
     totalTiming,
     finalUrl,
+    lookupIssue,
     proxyUsed,
     wrapperDetected: finalHops.some(h => h.synthetic),
     resolverUsed,
+    resolverFailed,
     resolverRemaining,
   }
 }

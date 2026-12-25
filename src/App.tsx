@@ -94,7 +94,7 @@ export default function App() {
             {resolverEnabled && (
               <span className="text-[10px] text-muted-foreground/60">
                 via <a href="https://unshorten.me" target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground">unshorten.me</a>
-                {' '}(~10/hr)
+                {' '}(~10/hr), same proxy
               </span>
             )}
           </div>
@@ -110,7 +110,7 @@ export default function App() {
 
           {/* Results */}
           {state.status === 'success' && state.result && (
-            <ResultDisplay result={state.result} />
+            <ResultDisplay result={state.result} onRetry={() => handleInspect(state.result!.originalUrl)} />
           )}
 
           {/* Empty state */}

@@ -79,7 +79,7 @@ describe('unwrapUrl', () => {
     const result = unwrapUrl('https://www.google.com/url?q=https://example.com&source=web')
     expect(result).not.toBeNull()
     expect(result!.destination).toBe('https://example.com')
-    expect(result!.wrapper.label).toBe('Google Safe Browsing')
+    expect(result!.wrapper.label).toBe('Google Link')
   })
 
   it('extracts destination from Google URL wrapper without www', () => {
@@ -278,7 +278,7 @@ describe('inspectUrl', () => {
     // Should have a synthetic hop + the real hop
     expect(result.hops.length).toBeGreaterThanOrEqual(2)
     expect(result.hops[0].synthetic).toBe(true)
-    expect(result.hops[0].statusText).toBe('Google Safe Browsing')
+    expect(result.hops[0].statusText).toBe('Google Link')
   })
 
   it('sets wrapperDetected to false for normal URLs', async () => {
@@ -489,14 +489,13 @@ describe('inspectUrl', () => {
     })
 
     const result = await inspectUrl('https://flip.it/short')
-    // With resolver disabled, shows fallback synthetic hop
-    expect(result.hops.length).toBe(2)
-    expect(result.hops[1].synthetic).toBe(true)
-    expect(result.hops[1].statusText).toBe('Redirected \u2192 awaiting resolver')
+    // With resolver disabled, the destination stays unchecked
+    expect(result.hops.length).toBe(1)
+    expect(result.lookupIssue).toBeTruthy()
     expect(result.finalUrl).toBe('https://flip.it/short')
   })
 
-  it('uses fallback synthetic hop when proxy resolves short URL but cannot extract destination', async () => {
+  it('leaves a short URL unchecked when the proxy page gives no destination', async () => {
     let callCount = 0
     const htmlContent = `<!DOCTYPE html><html><head><title>Some Random Page</title></head><body><p>Hello</p></body></html>`
     const encoder = new TextEncoder()
@@ -545,10 +544,8 @@ describe('inspectUrl', () => {
     })
 
     const result = await inspectUrl('https://bit.ly/nope')
-    // Should still detect a redirect even without extracting URL
-    expect(result.hops.length).toBe(2)
-    expect(result.hops[1].synthetic).toBe(true)
-    expect(result.hops[1].statusText).toBe('Redirected \u2192 awaiting resolver')
+    expect(result.hops.length).toBe(1)
+    expect(result.lookupIssue).toBeTruthy()
   })
 
   it('does not trigger proxy probe for direct-fetch URLs', async () => {

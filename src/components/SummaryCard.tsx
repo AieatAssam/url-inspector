@@ -1,17 +1,20 @@
 import { useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   Copy, Check, ExternalLink, ShieldCheck, Shield, Route, Zap,
-  ChevronDown, ChevronRight, List,
+  ChevronDown, ChevronRight, List, AlertTriangle, RotateCw,
 } from 'lucide-react'
 import type { InspectionResult } from '@/lib/urlInspector'
+import { cn } from '@/lib/utils'
 import { formatUrl } from '@/lib/formatUrl'
 import { extractTrackingParams, type TrackingParamInfo } from '@/lib/urlCleaner'
 
 interface SummaryCardProps {
   result: InspectionResult
+  onRetry: () => void
 }
 
 function groupBy<T>(items: T[], keyFn: (item: T) => string): Record<string, T[]> {
@@ -24,19 +27,15 @@ function groupBy<T>(items: T[], keyFn: (item: T) => string): Record<string, T[]>
   return groups
 }
 
-export function SummaryCard({ result }: SummaryCardProps) {
+export function SummaryCard({ result, onRetry }: SummaryCardProps) {
   const [copiedFinal, setCopiedFinal] = useState(false)
   const [copiedClean, setCopiedClean] = useState(false)
   const [showTrackingDetails, setShowTrackingDetails] = useState(false)
 
   const cleanInfo = result.cleanUrl ? formatUrl(result.cleanUrl) : null
 
-  // Detect proxy-resolved chain for better display
-  const hops = result.hops
-  const proxyResolvedUrl = hops.length === 2 && hops[0].synthetic === false && hops[1].synthetic === true
-    ? hops[1].url
-    : null
-  const displayFinal = proxyResolvedUrl || result.finalUrl
+  const resolved = result.lookupIssue === null
+  const displayFinal = result.finalUrl
   const finalInfo = formatUrl(displayFinal)
 
   const trackingParams = result.cleanUrl ? extractTrackingParams(result.originalUrl) : []
@@ -51,14 +50,30 @@ export function SummaryCard({ result }: SummaryCardProps) {
   const resolverRemaining = result.resolverRemaining
 
   return (
-    <Card className="overflow-hidden">
+    <Card className={cn('overflow-hidden', !resolved && 'py-0')}>
       <CardContent className="p-0 divide-y">
+        {!resolved && (
+          <div role="alert" className="p-4 flex flex-wrap items-center gap-3 bg-amber-500/10">
+            <AlertTriangle className="h-4 w-4 text-amber-600 flex-shrink-0" />
+            <div className="flex-1 min-w-48 space-y-0.5">
+              <p className="text-sm font-medium">Couldn't check the destination</p>
+              <p className="text-xs text-muted-foreground">
+                {result.lookupIssue} The link may lead somewhere else. Details below are read from the address alone.
+              </p>
+            </div>
+            <Button variant="outline" size="sm" onClick={onRetry}>
+              <RotateCw className="h-3.5 w-3.5" />
+              Try again
+            </Button>
+          </div>
+        )}
+
         {/* Final destination */}
         <div className="p-4 space-y-1.5">
           <div className="flex items-center gap-2">
             <Route className="h-4 w-4 text-muted-foreground" />
             <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              Final Destination
+              {resolved ? 'Final Destination' : 'Last known address'}
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -88,20 +103,20 @@ export function SummaryCard({ result }: SummaryCardProps) {
                     <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
                   </a>
                 </TooltipTrigger>
-                <TooltipContent side="top">Open in new tab</TooltipContent>
+                <TooltipContent side="top">{resolved ? 'Open in new tab' : 'Open unchecked link in new tab'}</TooltipContent>
               </Tooltip>
             </div>
           </div>
         </div>
 
         {/* Stats badges */}
-        <div className="grid grid-cols-4 divide-x">
+        <div className={resolved ? 'grid grid-cols-4 divide-x' : 'grid grid-cols-2 sm:grid-cols-4'}>
           <div className="p-4 text-center space-y-1">
             <Badge variant={result.totalRedirects > 0 ? 'secondary' : 'outline'} className="gap-1">
-              {result.totalRedirects > 0 ? <Route className="h-3 w-3" /> : <Zap className="h-3 w-3" />}
+              {result.totalRedirects > 0 || !resolved ? <Route className="h-3 w-3" /> : <Zap className="h-3 w-3" />}
               {result.totalRedirects > 0
-                ? `${result.totalRedirects} redirect${result.totalRedirects !== 1 ? 's' : ''}`
-                : 'Direct'}
+                ? `${result.totalRedirects} redirect${result.totalRedirects !== 1 ? 's' : ''}${resolved ? '' : ' so far'}`
+                : resolved ? 'Direct' : 'Redirects unknown'}
             </Badge>
           </div>
           <div className="p-4 text-center space-y-1">
@@ -112,8 +127,8 @@ export function SummaryCard({ result }: SummaryCardProps) {
           </div>
           <div className="p-4 text-center space-y-1">
             <Badge variant={result.cleanUrl ? 'secondary' : 'outline'} className="gap-1">
-              {result.cleanUrl ? <ShieldCheck className="h-3 w-3 text-green-500" /> : <Shield className="h-3 w-3" />}
-              {result.cleanUrl ? `${trackingParams.length} trackers` : 'Clean'}
+              {result.cleanUrl && resolved ? <ShieldCheck className="h-3 w-3 text-green-500" /> : <Shield className="h-3 w-3" />}
+              {result.cleanUrl || !resolved ? `${trackingParams.length} trackers` : 'Clean'}
             </Badge>
           </div>
           <div className="p-4 text-center space-y-1">
@@ -123,7 +138,7 @@ export function SummaryCard({ result }: SummaryCardProps) {
                 ? resolverRemaining !== null && resolverRemaining !== undefined
                   ? `${resolverRemaining} left`
                   : 'Resolved'
-                : 'No resolver'}
+                : result.resolverFailed ? 'Resolver failed' : 'No resolver'}
             </Badge>
           </div>
         </div>
@@ -132,11 +147,11 @@ export function SummaryCard({ result }: SummaryCardProps) {
         {trackingParams.length > 0 && (
           <div className="divide-y">
             {/* Clean URL */}
-            <div className="p-4 space-y-1.5 bg-green-500/5">
+            <div className={cn('p-4 space-y-1.5', resolved && 'bg-green-500/5')}>
               <div className="flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-green-500" />
-                <span className="text-xs font-medium text-green-600 dark:text-green-400 uppercase tracking-wider">
-                  Clean URL
+                {resolved ? <ShieldCheck className="h-4 w-4 text-green-500" /> : <Shield className="h-4 w-4 text-muted-foreground" />}
+                <span className={cn('text-xs font-medium uppercase tracking-wider', resolved ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground')}>
+                  {resolved ? 'Clean URL' : 'Address without trackers'}
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -152,7 +167,7 @@ export function SummaryCard({ result }: SummaryCardProps) {
                       {copiedClean ? <Check className="h-3.5 w-3.5 text-green-500" /> : <Copy className="h-3.5 w-3.5 text-muted-foreground" />}
                     </button>
                   </TooltipTrigger>
-                  <TooltipContent side="top">Copy clean URL</TooltipContent>
+                  <TooltipContent side="top">{resolved ? 'Copy clean URL' : 'Copy without trackers'}</TooltipContent>
                 </Tooltip>
               </div>
             </div>
